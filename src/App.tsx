@@ -26,11 +26,13 @@ function ScrollToTop() {
 function DailyResetWatcher() {
   const resetDailyTasks = useStore(s => s.resetDailyTasks);
   const syncRepeatDates = useStore(s => s.syncRepeatDates);
+  const promoteDueTasks = useStore(s => s.promoteDueTasks);
 
   useEffect(() => {
     const run = () => {
-      resetDailyTasks();
       syncRepeatDates();
+      resetDailyTasks();
+      promoteDueTasks();
     };
     run();
 
@@ -44,7 +46,7 @@ function DailyResetWatcher() {
       document.removeEventListener('visibilitychange', onVisible);
       window.clearInterval(timer);
     };
-  }, [resetDailyTasks, syncRepeatDates]);
+  }, [resetDailyTasks, syncRepeatDates, promoteDueTasks]);
 
   return null;
 }

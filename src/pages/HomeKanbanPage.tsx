@@ -16,7 +16,7 @@ import {
   IconFlame, IconRepeat, IconChevronDown, IconChevronRight, IconSubtask, IconDrag,
   IconFolder, IconRefresh, IconNote,
 } from '../components/common/Icons';
-import { isToday, isOverdue, formatDate, priorityColor, priorityLabel, getCategoryName, getCategoryColor, isTaskToday, getDaysUntilDue, formatDaysUntil, sortDoneByCompletedAtDesc } from '../utils/taskHelpers';
+import { isToday, isOverdue, formatDate, priorityColor, priorityLabel, getCategoryName, getCategoryColor, isTaskToday, getDaysUntilDue, formatDaysUntil, sortDoneByCompletedAtDesc, isAutoRepeatHidden } from '../utils/taskHelpers';
 import type { Task, TaskStatus, Category, TaskPriority } from '../types';
 import './HomeKanbanPage.css';
 
@@ -43,14 +43,15 @@ function priorityWeight(p: TaskPriority): number {
 
 export default function HomeKanbanPage() {
   const navigate = useNavigate();
-  const { tasks, categories, userProfile, addTask, toggleTaskComplete, setTaskStatus, toggleSubtask, reorderTasks, archiveTask, unarchiveTask, syncRepeatDates, resetDailyTasks } = useStore();
+  const { tasks, categories, userProfile, addTask, toggleTaskComplete, setTaskStatus, toggleSubtask, reorderTasks, archiveTask, unarchiveTask, syncRepeatDates, resetDailyTasks, promoteDueTasks } = useStore();
   const addToast = useToastStore(s => s.addToast);
 
   // 进入首页时同步重复任务日期，并重置每日任务
   useEffect(() => {
     syncRepeatDates();
     resetDailyTasks();
-  }, [syncRepeatDates, resetDailyTasks]);
+    promoteDueTasks();
+  }, [syncRepeatDates, resetDailyTasks, promoteDueTasks]);
 
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [search, setSearch] = useState('');
@@ -107,6 +108,7 @@ export default function HomeKanbanPage() {
   const filteredTasks = useMemo(() => {
     return tasks
       .filter(t => !t.parentId) // 只显示主任务
+      .filter(t => !isAutoRepeatHidden(t)) // 自动生成的下一周期实例到期前不显示
       .filter(t => {
         // 已归档视图只显示归档任务；其他视图排除归档任务
         if (statusFilter === 'archived') return t.archived === true;
@@ -172,6 +174,7 @@ export default function HomeKanbanPage() {
     const allFiltered = tasks
       .filter(t => !t.parentId)
       .filter(t => !t.archived) // 看板视图排除已归档任务
+      .filter(t => !isAutoRepeatHidden(t))
       .filter(t => !search || t.title.toLowerCase().includes(search.toLowerCase()) || t.description.toLowerCase().includes(search.toLowerCase()))
       .filter(t => {
         if (!filterCategory) return true;

@@ -23,6 +23,9 @@ export interface Task {
   parentId: string | null;      // 父任务ID（子任务用）
   archived?: boolean;           // 是否已归档
   completedDates?: string[];    // 该任务被完成过的所有日期（YYYY-MM-DD，去重），用于每日/重复任务的日历统计
+  preCompletedStatus?: TaskStatus; // 完成前的状态，取消完成时用于恢复原状态
+  autoRepeat?: boolean;         // 由「完成重复任务」自动生成的下一次实例
+  autoRepeatFrom?: string;      // 自动实例来源任务 ID（取消完成时用于回收）
 }
 
 // ===== 分类 =====

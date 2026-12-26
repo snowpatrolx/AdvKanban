@@ -10,7 +10,7 @@ import {
   IconPlus, IconCheckCircle, IconCalendar, IconRepeat, IconChevronDown, IconChevronRight,
   IconSubtask, IconNote, IconFlame, IconCoins, IconCart,
 } from '../components/common/Icons';
-import { isToday, isOverdue, formatDate, priorityColor, priorityLabel, getCategoryName, getCategoryColor, isTaskToday, getDaysUntilDue, formatDaysUntil } from '../utils/taskHelpers';
+import { isToday, isOverdue, formatDate, priorityColor, priorityLabel, getCategoryName, getCategoryColor, isTaskToday, getDaysUntilDue, formatDaysUntil, isAutoRepeatHidden } from '../utils/taskHelpers';
 import type { Task, TaskStatus, Category, TaskPriority } from '../types';
 import './HomeKanbanPage.css';
 import './WheelHomePage.css';
@@ -27,13 +27,14 @@ function priorityWeight(p: TaskPriority): number {
 
 export default function WheelHomePage() {
   const navigate = useNavigate();
-  const { tasks, categories, userProfile, toggleTaskComplete, toggleSubtask, addTask, syncRepeatDates, resetDailyTasks } = useStore();
+  const { tasks, categories, userProfile, toggleTaskComplete, toggleSubtask, addTask, syncRepeatDates, resetDailyTasks, promoteDueTasks } = useStore();
   const addToast = useToastStore(s => s.addToast);
 
   useEffect(() => {
     syncRepeatDates();
     resetDailyTasks();
-  }, [syncRepeatDates, resetDailyTasks]);
+    promoteDueTasks();
+  }, [syncRepeatDates, resetDailyTasks, promoteDueTasks]);
 
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
@@ -49,10 +50,10 @@ export default function WheelHomePage() {
     [tasks],
   );
 
-  // 每日任务（status = daily），未归档
+  // 每日任务（status = daily），未归档；自动生成的下一周期实例到期前不显示
   const dailyTasks = useMemo(() => {
     return tasks
-      .filter(t => !t.parentId && t.status === 'daily' && !t.archived)
+      .filter(t => !t.parentId && t.status === 'daily' && !t.archived && !isAutoRepeatHidden(t))
       .sort((a, b) => priorityWeight(a.priority) - priorityWeight(b.priority) || a.order - b.order);
   }, [tasks]);
 
@@ -65,14 +66,14 @@ export default function WheelHomePage() {
   // 当日任务（isTaskToday 为真，但排除 daily/shopping，它们单独展示）
   const todayTasks = useMemo(() => {
     return tasks
-      .filter(t => !t.parentId && !t.archived && isTaskToday(t) && t.status !== 'daily' && t.status !== 'shopping')
+      .filter(t => !t.parentId && !t.archived && isTaskToday(t) && t.status !== 'daily' && t.status !== 'shopping' && !isAutoRepeatHidden(t))
       .sort((a, b) => priorityWeight(a.priority) - priorityWeight(b.priority) || a.order - b.order);
   }, [tasks]);
 
   // 购物任务（status = shopping），未归档
   const shoppingTasks = useMemo(() => {
     return tasks
-      .filter(t => !t.parentId && t.status === 'shopping' && !t.archived)
+      .filter(t => !t.parentId && t.status === 'shopping' && !t.archived && !isAutoRepeatHidden(t))
       .sort((a, b) => priorityWeight(a.priority) - priorityWeight(b.priority) || a.order - b.order);
   }, [tasks]);
 

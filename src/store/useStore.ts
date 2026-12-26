@@ -35,6 +35,7 @@ interface StoreState {
   archiveTask: (id: string) => void;
   unarchiveTask: (id: string) => void;
   archiveCompletedTasks: () => number;
+  promoteDueTasks: () => void;
 
   // 子任务操作
   addSubtask: (parentId: string, title: string, dueDate?: string | null) => string;
@@ -98,7 +99,7 @@ interface StoreState {
   _processSubtaskCompletion: (subtask: Task) => { bossDamage: number; coinsEarned: number; bossDefeated: boolean; storyUnlocked: number | null };
 }
 
-export const APP_VERSION = '1.24';
+export const APP_VERSION = '1.25';
 
 // 家园农田作物配置
 export const FARM_CROPS: Record<string, { name: string; emoji: string; cost: number; required: number; reward: number }> = {
@@ -294,7 +295,16 @@ export const useStore = create<StoreState>()(
 
       updateTask: (id, data) => {
         set(state => ({
-          tasks: state.tasks.map(t => t.id === id ? { ...t, ...data } : t),
+          tasks: state.tasks.map(t => {
+            if (t.id !== id) return t;
+            const next: Task = { ...t, ...data };
+            // 状态从「已完成」改成其他状态时，清空完成标记，避免残留完成时间
+            if (data.status && data.status !== 'done' && data.status !== t.status) {
+              next.completedAt = null;
+              next.preCompletedStatus = undefined;
+            }
+            return next;
+          }),
         }));
       },
 
@@ -309,12 +319,30 @@ export const useStore = create<StoreState>()(
         const task = get().tasks.find(t => t.id === id);
         if (!task) return { pointsEarned: 0, coinsEarned: 0, newBadges: [], bossDefeated: false, storyUnlocked: null, wheelCoinsBonus: 0, wheelMilestone: null };
 
-        // 已完成的任务（done 或今日已完成的 daily）取消完成
+        // 已完成的任务（done 或今日已完成的 daily）取消完成：恢复到完成前的状态与位置
         if (task.status === 'done' || (task.status === 'daily' && task.completedAt && isToday(task.completedAt))) {
+          const todayStr = getTodayStr();
+          // 恢复到完成前的状态（老数据没有记录时回退为待办）
+          const restoreStatus: TaskStatus = task.status === 'daily'
+            ? 'daily'
+            : (task.preCompletedStatus && task.preCompletedStatus !== 'done' ? task.preCompletedStatus : 'todo');
           set(state => ({
-            tasks: state.tasks.map(t =>
-              t.id === id ? { ...t, completedAt: null } : t
-            ),
+            tasks: state.tasks
+              // 回收由本次完成自动生成的下一周期实例，保证恢复到原本状态
+              .filter(t => !(t.autoRepeat && t.autoRepeatFrom === task.id && t.status !== 'done'))
+              .map(t => {
+                if (t.id !== id) return t;
+                return {
+                  ...t,
+                  status: restoreStatus,
+                  completedAt: null,
+                  preCompletedStatus: undefined,
+                  // 撤销今日的完成记录
+                  completedDates: (t.completedDates || []).filter(d => d !== todayStr),
+                  // 每日任务撤销时同步回退累计次数
+                  repeatCount: task.status === 'daily' ? Math.max(0, (t.repeatCount || 0) - 1) : t.repeatCount,
+                };
+              }),
           }));
           return { pointsEarned: 0, coinsEarned: 0, newBadges: [], bossDefeated: false, storyUnlocked: null, wheelCoinsBonus: 0, wheelMilestone: null };
         }
@@ -365,6 +393,8 @@ export const useStore = create<StoreState>()(
                 ...t,
                 status: newStatus,
                 completedAt,
+                // 记录完成前的状态，取消完成时用于恢复
+                preCompletedStatus: t.status,
                 // 记录本次完成日期（去重），用于每日/重复任务的日历统计
                 completedDates: appendUniqueDate(t.completedDates, todayStr),
                 // 每日任务每次完成累计重复计数
@@ -374,7 +404,8 @@ export const useStore = create<StoreState>()(
         );
 
         // 如果是重复任务，创建下一个周期的新任务（保留原有任务状态）
-        if (task.repeat !== 'none' && !task.parentId) {
+        // 每日任务本身就是按天循环，不再额外生成实例，避免首页出现重复任务
+        if (task.repeat !== 'none' && !task.parentId && task.status !== 'daily') {
           const nextDue = getNextDueDate(task.dueDate, task.repeat, task.repeatWeekdays);
           const nextCount = (task.repeatCount || 0) + 1;
           const newTask: Task = {
@@ -387,6 +418,10 @@ export const useStore = create<StoreState>()(
             repeatCount: nextCount,
             // 继承历史完成日期，使该重复任务的日历能看到全部完成记录
             completedDates: task.completedDates,
+            // 标记为自动生成的下一周期实例：到期前不在首页显示
+            autoRepeat: true,
+            autoRepeatFrom: task.id,
+            preCompletedStatus: undefined,
           };
           updatedTasks = [...updatedTasks, newTask];
         }
@@ -642,9 +677,18 @@ export const useStore = create<StoreState>()(
         if (status === 'done' && task.status !== 'done') {
           get()._processTaskCompletion(task);
         } else if (status !== 'done' && task.status === 'done') {
+          const todayStr = getTodayStr();
           set(s => ({
             tasks: s.tasks.map(t =>
-              t.id === id ? { ...t, status, completedAt: null } : t
+              t.id === id
+                ? {
+                    ...t,
+                    status,
+                    completedAt: null,
+                    preCompletedStatus: undefined,
+                    completedDates: (t.completedDates || []).filter(d => d !== todayStr),
+                  }
+                : t
             ),
           }));
         } else {
@@ -675,6 +719,21 @@ export const useStore = create<StoreState>()(
           ),
         });
         return toArchive.length;
+      },
+
+      // 待办任务到达/超过截止日期时，自动转为进行中
+      promoteDueTasks: () => {
+        const todayStr = getTodayStr();
+        set(state => {
+          let changed = false;
+          const tasks = state.tasks.map(t => {
+            if (t.status !== 'todo' || t.parentId || t.archived || !t.dueDate) return t;
+            if (t.dueDate.substring(0, 10) > todayStr) return t;
+            changed = true;
+            return { ...t, status: 'doing' as TaskStatus };
+          });
+          return changed ? { tasks } : {};
+        });
       },
 
       // ===== 子任务操作 =====
@@ -1327,7 +1386,7 @@ export const useStore = create<StoreState>()(
     }),
     {
       name: 'quest-planner-storage',
-      version: 15,
+      version: 16,
       migrate: (persistedState: any, version: number) => {
         let state = { ...persistedState };
 
@@ -1566,6 +1625,20 @@ export const useStore = create<StoreState>()(
               ...n,
               color: isKnownNoteColor(n.color) ? n.color : DEFAULT_NOTE_COLOR,
             }));
+          }
+        }
+
+        // v15 -> v16: 新增「完成前状态」与「自动生成的重复实例」标记，并清理历史脏数据
+        if (version < 16) {
+          if (state.tasks) {
+            state.tasks = state.tasks.map((t: any) => {
+              const next = { ...t };
+              // 非已完成任务不应残留完成前状态
+              if (next.status !== 'done') next.preCompletedStatus = undefined;
+              // 历史数据中的每日任务不再单独生成重复实例
+              if (next.status === 'daily') next.autoRepeat = false;
+              return next;
+            });
           }
         }
 

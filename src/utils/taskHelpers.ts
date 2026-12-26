@@ -84,7 +84,8 @@ export function formatDate(dateStr: string | null): string {
 
 /**
  * 判断任务是否应该显示为今日任务
- * 包括：截止日期为今天，或自定义周几重复且今天在重复日中
+ * 包括：截止日期为今天；无日期的自定义周几重复且今天是重复日
+ * 注意：有截止日期时严格按日期判断，避免「完成后新生成的下一次任务」当天就出现在首页
  */
 export function isTaskToday(task: Task): boolean {
   if (task.status === 'done') return false;
@@ -94,16 +95,25 @@ export function isTaskToday(task: Task): boolean {
   // daily 状态的任务永远是当日任务
   if (task.status === 'daily') return true;
 
-  // 截止日期是今天
-  if (isToday(task.dueDate)) return true;
+  // 有截止日期：严格按日期判断（今天才显示）
+  if (task.dueDate) return isToday(task.dueDate);
 
-  // 自定义周几重复，且今天是重复日
+  // 无截止日期时，自定义周几重复且今天是重复日
   if (task.repeat === 'weekdays' && task.repeatWeekdays && task.repeatWeekdays.length > 0) {
     const todayDay = new Date().getDay();
     return task.repeatWeekdays.includes(todayDay);
   }
 
   return false;
+}
+
+/**
+ * 自动生成的重复任务实例，在到达执行日期之前不在首页显示
+ */
+export function isAutoRepeatHidden(task: Task): boolean {
+  if (!task.autoRepeat) return false;
+  if (!task.dueDate) return false;
+  return task.dueDate.substring(0, 10) > getTodayStr();
 }
 
 /**
